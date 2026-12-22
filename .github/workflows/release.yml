@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # pushing to release needs the history since its last commit
       - uses: actions/setup-node@v7
         with:
           node-version: 22
