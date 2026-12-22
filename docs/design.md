@@ -28,6 +28,7 @@ If Claude dies, the helper's stdin closes and it exits. If the helper dies, niri
 | Waiting on the user (a permission prompt, a question) doesn't hold, unless an agent is still running | User agreed 2026-12-22. A forgotten prompt would keep the laptop awake indefinitely |
 | niri's D-Bus interface, NOT `wlinhibit` | niri counts a Wayland inhibitor only while its surface is on screen (`refresh_idle_inhibit` in niri's source, read at v26.04); `wlinhibit` never shows one |
 | NOT `systemd-inhibit --what=idle` | swayidle logs `Failed to parse get BlockInhibited property` and did not react to the lock (tested 2026-12-22, swayidle 1.9.1) |
+| vigil does NOT show in the bar's caffeine button | User decided 2026-12-22: "Let it be in its own thing", when asking how turning the button off should interact with a running hold |
 | One helper per working session, NOT a shared daemon | niri already counts inhibitors, so nothing has to be coordinated |
 
 ## Testing
