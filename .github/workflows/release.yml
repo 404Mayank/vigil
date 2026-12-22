@@ -1,0 +1,30 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+# One at a time, so two quick pushes can't release out of order.
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: sudo apt-get update && sudo apt-get install -y libsystemd-dev
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: make
+      - run: claude plugin validate .
+      - run: claude plugin test .
+      # Installed copies follow the release branch, so a push that fails above never reaches them.
+      - run: git push origin HEAD:refs/heads/release
+      - run: gh release create "v0.1.$GITHUB_RUN_NUMBER" --target "$GITHUB_SHA" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

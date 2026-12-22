@@ -1,6 +1,6 @@
 # vigil
 
-A Claude Code mod that keeps my laptop awake while Claude is working. While any session or background agent is running, the idle timers are paused. When the last one finishes they restart from zero, so the laptop sleeps after its normal timeout, not immediately.
+A Claude Code mod that keeps my laptop awake while Claude is working. While any session, background agent or background command is running, the idle timers are paused. When the last one finishes they restart from zero, so the laptop sleeps after its normal timeout, not immediately.
 
 I built this for my own setup and am sharing it in good faith in case it's useful to someone. **I don't maintain it, and I won't be looking at issues or pull requests.** Feel free to fork it and adapt it to your own setup.
 
@@ -14,13 +14,13 @@ I built this for my own setup and am sharing it in good faith in case it's usefu
 ## Install
 
 ```sh
-git clone https://github.com/404Mayank/vigil && cd vigil
-make
-claude plugin marketplace add "$PWD"
+claude plugin marketplace add 404Mayank/vigil@release
 claude plugin install vigil@vigil
 ```
 
-Keep the folder: Claude Code runs the mod from it. In sessions that are already open, run `/reload-plugins`.
+In sessions that are already open, run `/reload-plugins`. The small C helper is compiled the first time it's needed.
+
+Claude Code doesn't update plugins like this one by itself. To turn that on, run `/plugin`, open **Marketplaces**, choose `vigil` and enable auto-update.
 
 ## Use
 
@@ -32,11 +32,12 @@ It works on its own. To control it:
 | `/vigil on` | Turns it back on in every session |
 | `/vigil doctor` | Checks the setup and shows how many sessions are working |
 
-`scripts/vigil on`, `off` and `doctor` do the same from a terminal.
+In a clone of this repo, `scripts/vigil on`, `off` and `doctor` do the same from a terminal.
 
 ## Good to know
 
 - The screen stays on and unlocked while Claude works, because dimming and locking use the same idle timers.
+- A command Claude leaves running after its turn keeps the laptop awake until it finishes, for up to two hours. Commands that never finish, such as dev servers, watchers and `tail -f`, don't count.
 - If Claude is waiting on you and no agent is running, the laptop can sleep.
 - Closing the lid still suspends.
 

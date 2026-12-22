@@ -2,11 +2,12 @@ CFLAGS ?= -O2 -Wall -Wextra
 
 all: build/vigil-hold
 
+# Several sessions may build at once, so the finished file is moved into place.
 build/vigil-hold: src/vigil-hold.c
 	@mkdir -p build
-	$(CC) $(CFLAGS) $< -o $@ -lsystemd
+	$(CC) $(CFLAGS) $< -o $@.$$$$ -lsystemd && mv $@.$$$$ $@
 
-XML := $(shell pkg-config --variable=pkgdatadir wayland-protocols)/staging/ext-idle-notify/ext-idle-notify-v1.xml
+XML = $(shell pkg-config --variable=pkgdatadir wayland-protocols)/staging/ext-idle-notify/ext-idle-notify-v1.xml
 
 build/idle-probe: tests/idle-probe.c
 	@mkdir -p build

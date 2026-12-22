@@ -16,6 +16,8 @@
 3. `src/vigil-hold.c` calls `org.freedesktop.ScreenSaver.Inhibit` on niri and blocks until its stdin closes. Each session has its own inhibitor; niri stays inhibited while any is left.
 4. When the inhibitor goes, niri restarts every idle timer from zero, so swayidle counts its full timeouts again.
 
+**Background commands:** `session.state` is `idle` while only a command runs. The `Stop` event lists what is still running as a turn ends, and Claude is woken when it finishes, so the hold stays until the next turn ends with nothing left. `hooks/endless.ts` recognises commands that never finish; `COMMAND_LIMIT_MS` caps the rest.
+
 If Claude dies, the helper's stdin closes and it exits. If the helper dies, niri drops its inhibitor.
 
 **Switch:** the file `off` in `${XDG_STATE_HOME:-~/.local/state}/vigil/`, owned by `scripts/vigil`. Running helpers watch the folder with inotify and let go or hold again at once. It survives reboots.
@@ -29,7 +31,21 @@ If Claude dies, the helper's stdin closes and it exits. If the helper dies, niri
 | niri's D-Bus interface, NOT `wlinhibit` | niri counts a Wayland inhibitor only while its surface is on screen (`refresh_idle_inhibit` in niri's source, read at v26.04); `wlinhibit` never shows one |
 | NOT `systemd-inhibit --what=idle` | swayidle logs `Failed to parse get BlockInhibited property` and did not react to the lock (tested 2026-12-22, swayidle 1.9.1) |
 | vigil does NOT show in the bar's caffeine button | User decided 2026-12-22: "Let it be in its own thing", when asking how turning the button off should interact with a running hold |
+| A command left running after the turn holds, but a dev server "or something unimportant" doesn't | User asked for this 2026-12-22: "sometimes Claude does like tests using commands and then waits for them to finish" |
+| Endless commands are recognised by name, NOT by an open port | A test may open a port and a watcher may not. A name that is missed costs at most the time limit, while a wrong match would let the laptop sleep mid-test, so the patterns stay narrow |
 | One helper per working session, NOT a shared daemon | niri already counts inhibitors, so nothing has to be coordinated |
+
+## Releasing
+
+Every push to `main` is a release (user's choice, 2026-12-22). `.github/workflows/release.yml` builds, validates and tests, then moves the `release` branch to the pushed commit and creates a GitHub release. Installed copies follow `release`, so a push that fails never reaches them.
+
+`plugin.json` has no `version` on purpose: Claude Code then uses the commit as the version, so every release counts as an update. A fixed version would stop updates until someone changed it.
+
+An installed copy has no `build/`; `scripts/vigil` compiles the helper on first use after each update.
+
+## Developing
+
+Load this folder in one session with `claude --plugin-dir ~/Desktop/Projects/vigil`. After editing `src/`, run `make`.
 
 ## Testing
 
@@ -45,7 +61,8 @@ From the repo root:
 
 ## Gotchas
 
-- The plugin runs from this folder. After moving it, add the marketplace again. `build/` isn't in Git, so run `make` after a fresh clone.
+- An endless command joined to one that finishes (`npm run dev & npm test`) counts as endless, so it doesn't hold.
+- A background command stopped by hand while Claude is idle may not wake Claude, so the hold can last until the next turn or the time limit.
 - Open sessions pick up code changes after `/reload-plugins`.
 - An agent that is itself stuck on a permission prompt may still be listed as running, which would keep the hold (not tested).
 - The bar's caffeine icon shows only its own state, never vigil's.

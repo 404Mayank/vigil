@@ -1,12 +1,20 @@
 import type { Child, EngineInterface, Register, SessionState } from 'claude-code'
 
+import { isEndless } from './endless'
+
+const COMMAND_LIMIT_MS = 2 * 60 * 60 * 1000
+
 let status: SessionState['status'] = 'idle'
+// The last turn ended with a command still running, whose end wakes Claude again.
+let awaitsCommand = false
+let stopLimit: (() => void) | undefined
 let helper: Child | undefined
 let queue: Promise<void> = Promise.resolve()
 
 // `endedAgentId`: an agent whose turn is ending may still be listed as running.
 async function shouldHold($: EngineInterface, endedAgentId?: string) {
-  if (status !== 'waiting') return status === 'busy'
+  if (status === 'busy' || awaitsCommand) return true
+  if (status === 'idle') return false
   const agents = await $.agent.list()
   return agents.some(a => a.status === 'running' && a.id !== endedAgentId)
 }
@@ -42,6 +50,18 @@ function sync($: EngineInterface, endedAgentId?: string) {
   return queue
 }
 
+function setAwaitsCommand($: EngineInterface, value: boolean) {
+  awaitsCommand = value
+  stopLimit?.()
+  stopLimit = undefined
+  if (!value) return
+  const timer = $.clock.after(COMMAND_LIMIT_MS, () => {
+    setAwaitsCommand($, false)
+    void sync($)
+  })
+  stopLimit = () => timer.cancel()
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -60,7 +80,15 @@ export const register: Register = on => {
 
   on('session.state', async ($, e, next) => {
     status = e.status
+    if (status === 'busy') setAwaitsCommand($, false)
     await sync($)
+    return next(e)
+  })
+
+  // Fires as a turn ends, before session.state goes idle.
+  on('classic.Stop', ($, e, next) => {
+    const tasks = e.background_tasks ?? []
+    setAwaitsCommand($, tasks.some(t => ['shell', 'monitor', 'workflow'].includes(t.type) && !isEndless(t.command ?? '')))
     return next(e)
   })
 
