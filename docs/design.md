@@ -39,7 +39,7 @@ If Claude dies, the helper's stdin closes and it exits. If the helper dies, niri
 
 - The user asked for a logo, "minimal", then on seeing a candle: "get more creative with the logo" (2026-12-22).
 - The user picked an eye with a flame for its pupil, over an awake moon and a matchstick propping an eye open: "i like the first one flame eye" (2026-12-22). `assets/logo.svg` is the source; render it to `.claude-plugin/icon.png` at 1024×1024, where the plugin validator looks.
-- The user asked for the README to open with "a cool font name of vigil". `assets/banner.svg` is the logo and the name in Noto Serif Display Italic, drawn as paths because GitHub loads no fonts for an SVG.
+- The user asked for the README to open with "a cool font name of vigil". `assets/banner-dark.svg` and `banner-light.svg` (named for the GitHub theme) are the logo and the name in Noto Serif Display Italic, drawn as paths because GitHub loads no fonts for an SVG. Both are transparent, as the user asked on seeing the dark box; the plugin icon keeps its background.
 
 ## Releasing
 

@@ -1,4 +1,9 @@
-<h1 align="center"><img src="assets/banner.svg" alt="vigil" width="480"></h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
+    <img src="assets/banner-light.svg" alt="vigil" width="480">
+  </picture>
+</h1>
 
 A Claude Code mod that keeps my laptop awake while Claude is working. While any session, background agent or background command is running, the idle timers are paused. When the last one finishes they restart from zero, so the laptop sleeps after its normal timeout, not immediately.
 
