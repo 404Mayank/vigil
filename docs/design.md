@@ -35,6 +35,12 @@ If Claude dies, the helper's stdin closes and it exits. If the helper dies, niri
 | Endless commands are recognised by name, NOT by an open port | A test may open a port and a watcher may not. A name that is missed costs at most the time limit, while a wrong match would let the laptop sleep mid-test, so the patterns stay narrow |
 | One helper per working session, NOT a shared daemon | niri already counts inhibitors, so nothing has to be coordinated |
 
+## Logo
+
+- The user asked for a logo, "minimal", then on seeing a candle: "get more creative with the logo" (2026-12-22).
+- The user picked an eye with a flame for its pupil, over an awake moon and a matchstick propping an eye open: "i like the first one flame eye" (2026-12-22). `assets/logo.svg` is the source; render it to `.claude-plugin/icon.png` at 1024×1024, where the plugin validator looks.
+- The user asked for the README to open with "a cool font name of vigil". `assets/banner.svg` is the logo and the name in Noto Serif Display Italic, drawn as paths because GitHub loads no fonts for an SVG.
+
 ## Releasing
 
 Every push to `main` is a release (user's choice, 2026-12-22). `.github/workflows/release.yml` builds, validates and tests, then moves the `release` branch to the pushed commit and creates a GitHub release. Installed copies follow `release`, so a push that fails never reaches them.

@@ -66,7 +66,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'vigil',
-      description: 'Keep the laptop awake while Claude works, in every session',
+      description: 'Keep the laptop awake while Claude works: on|off (all sessions), doctor',
       argumentHint: '[on|off|doctor]',
       immediate: true,
     })
