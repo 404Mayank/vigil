@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# vigil hold | on | off | doctor. Works from a terminal as well as through /vigil.
+hold="$(dirname "$(readlink -f "$0")")/../build/vigil-hold"
+dir="${XDG_STATE_HOME:-$HOME/.local/state}/vigil"
+off="$dir/off"
+
+mkdir -p "$dir" || exit 1
+
+check() { # check "what" "what to do if it fails" command...
+    local what=$1 fix=$2
+    shift 2
+    if "$@" >/dev/null 2>&1; then echo "✓ $what"; else echo "✗ $what: $fix"; failed=1; fi
+}
+
+doctor() {
+    if [[ -e $off ]]; then echo "○ turned off: /vigil on turns it back on"; else echo "✓ turned on"; fi
+    check "helper built" "run make in $(dirname "$(dirname "$hold")")" test -x "$hold"
+    check "compositor takes idle inhibitors" "nothing owns org.freedesktop.ScreenSaver on the session bus (is niri running?)" \
+        busctl --user status org.freedesktop.ScreenSaver
+    check "swayidle running" "nothing would put the laptop to sleep anyway" pidof swayidle
+    echo "• sessions working now: $(pgrep -u "$UID" -xc vigil-hold)"
+    return "${failed:-0}"
+}
+
+case $1 in
+    hold) exec "$hold" "$dir" ;;
+    on) rm -f "$off" && echo "On: the laptop stays awake while any Claude session is working." ;;
+    off) touch "$off" && echo "Off in every session: the laptop sleeps on its normal timer until /vigil on." ;;
+    doctor) doctor ;;
+    *) echo "Usage: vigil on | off | doctor"; exit 2 ;;
+esac

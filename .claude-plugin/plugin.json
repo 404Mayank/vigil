@@ -1,0 +1,7 @@
+{
+  "name": "vigil",
+  "version": "0.1.0",
+  "author": { "name": "Mayank" },
+  "license": "MIT",
+  "description": "Keeps this laptop awake while a Claude Code session or its agents are working"
+}

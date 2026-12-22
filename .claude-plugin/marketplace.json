@@ -1,0 +1,8 @@
+{
+  "name": "vigil",
+  "owner": { "name": "Mayank" },
+  "metadata": { "description": "vigil: keeps this laptop awake while Claude works" },
+  "plugins": [
+    { "name": "vigil", "source": "./", "description": "Keeps this laptop awake while Claude works" }
+  ]
+}
