@@ -15,13 +15,16 @@ const WARM_ENOUGH = 60_000
 const ASK_FOR = 5 * MIN
 const TELL = 'Tell Claude'
 const DONT = "Don't"
-const CLOSED = 'unanswered: vigil let go'
-const SUPERSEDED = 'a newer hold: vigil closed its question'
 
 /** Timers of this copy of the module; a hot reload starts them again from the kept state. */
 let stopTimer: (() => void) | undefined
 let stopBound: (() => void) | undefined
-let asking: { text: string; close: ((why: string) => void) | null } | null = null
+/**
+ * The notice whose cold-cache question is on screen. Claude Code doesn't run a plugin's own hooks on the questions it
+ * asks (re-entry), so vigil can't close its question: it lets go of the laptop when the time is up instead, and an
+ * answer that comes later is still acted on.
+ */
+let asking: string | null = null
 let isDelivering = false
 
 const json = (x: unknown) => JSON.stringify(x)
@@ -96,7 +99,6 @@ function cancelTimers() {
 /** Clears Claude's hold and any notice still owed for it, its question included: a newer call, or the user, decides now. */
 function clearClaude() {
   cancelTimers()
-  asking?.close?.(SUPERSEDED)
   rt.kept.claude = null
   rt.kept.owed = null
   rt.kept.nextMessage = null
@@ -113,7 +115,7 @@ async function end($: EngineInterface, id: string) {
   if (!hold || hold.id !== id) return // replaced or released meanwhile
   const now = await $.clock.now()
   if (now < hold.until) return arm($, hold) // moved later meanwhile
-  const { text, row } = endNotice(hold, hold.until)
+  const { text, row } = endNotice(hold, hold.until, Boolean(rt.kept.yours))
   rt.kept.claude = null
   rt.kept.owed = { id, text, row, conversation: hold.conversation }
   await keep($)
@@ -153,7 +155,7 @@ async function submit($: EngineInterface, owed: Owed, options: { wait?: false; c
  */
 export async function deliver($: EngineInterface) {
   const owed = rt.kept.owed
-  if (!owed || isDelivering || asking) return
+  if (!owed || isDelivering || asking === owed.id) return
   isDelivering = true
   try {
     if (owed.conversation !== (await $.session.id())) return await giveUp($, owed, 'the conversation changed')
@@ -193,25 +195,40 @@ async function holdBehindPrompt($: EngineInterface, owed: Owed) {
   await check()
 }
 
-/** The cache has gone cold and protection is on: the user decides whether the notice starts a turn. */
+/**
+ * The cache has gone cold and protection is on: the user decides whether the notice starts a turn. Unanswered by the
+ * time it names, vigil lets go and the line waits for the user's next message; the question may stay on screen, and a
+ * "Tell Claude" given later still tells Claude, unless a newer hold has replaced this one.
+ */
 async function askFirst($: EngineInterface, owed: Owed) {
   const now = await $.clock.now()
-  const text = `Vigil: Claude's keep_awake hold ended, and its prompt cache has gone cold, so telling Claude now caches the whole conversation again. Unanswered, it isn't sent, and this closes at ${clockText(now + ASK_FOR, now)}. Tell Claude?`
-  const open = { text, close: null as ((why: string) => void) | null }
-  asking = open
-  const timer = $.clock.after(ASK_FOR, () => open.close?.(CLOSED))
+  const text = `Vigil: Claude's keep_awake hold ended, and its prompt cache has gone cold, so telling Claude now caches the whole conversation again. If you haven't answered by ${clockText(now + ASK_FOR, now)}, vigil lets the laptop sleep and Claude hears it with your next message. Tell Claude now?`
+  asking = owed.id
+  const timer = $.clock.after(ASK_FOR, () => void giveUp($, owed, "you didn't answer in time"))
   let answer: string | null = null
   try {
     answer = await $.ui.ask(text, { options: [TELL, DONT], header: 'Vigil' })
   } catch {
-    // closed by its timer, a newer hold, Claude Code's auto-continue or Esc, or nowhere to ask (a -p run)
+    // dismissed (Esc), Claude Code's auto-continue, or nowhere to ask (a -p run)
   } finally {
     timer.cancel()
-    if (asking === open) asking = null
+    if (asking === owed.id) asking = null
   }
-  if (rt.kept.owed?.id !== owed.id) return // superseded while open
-  if (answer === TELL) await submit($, owed, { consent: 'Answered "Tell Claude" to Vigil\'s question' })
-  else await giveUp($, owed, 'not sent on a cold cache')
+  const consent = 'Answered "Tell Claude" to Vigil\'s question'
+  if (rt.kept.owed?.id === owed.id) {
+    if (answer === TELL) await submit($, owed, { consent })
+    else await giveUp($, owed, 'not sent on a cold cache')
+    return
+  }
+  // answered after vigil let go: the line still waits for the next message, unless a newer hold or a release dropped it
+  if (answer !== TELL || rt.kept.nextMessage !== owed.text) return
+  rt.kept.nextMessage = null
+  await keep($)
+  const result = await $.prompt.submit({ text: owed.text, consent }).catch((err: unknown) => ({ drop: String(err) }))
+  if (result.drop !== undefined) {
+    rt.kept.nextMessage ??= owed.text
+    await keep($)
+  }
 }
 
 // ---- what the tools and the command answer ----
@@ -250,11 +267,12 @@ export async function stateNow($: EngineInterface) {
   const now = await $.clock.now()
   const claude = rt.kept.claude
   const isOn = f.switch?.[0] !== 'off'
+  const because = await reasons($, undefined, true)
   const mine = rt.helper ? 1 : 0
   return {
     session: {
-      holding: Boolean(rt.helper) && isOn,
-      because: await reasons($),
+      holding: because.length > 0 && isOn,
+      because,
       keepAwake: claude && {
         reason: claude.reason, until: new Date(claude.until).toISOString(), untilLocal: clockText(claude.until, now),
         minutesLeft: Math.max(0, Math.ceil((claude.until - now) / MIN)),
@@ -300,9 +318,17 @@ let noteInFlight: string | null = null
 async function tellClaude($: EngineInterface, text: string) {
   rt.kept.userNote = text
   await keep($)
-  if (rt.status !== 'busy' || (await warmthLeft($)) < WARM_ENOUGH) return
+  // a model turn of the main conversation is running: the session alone reads busy while an idle /vigil command runs
+  const turn = rt.mainTurn
+  if (turn === null || (await warmthLeft($)) < WARM_ENOUGH) return
+  // Claude Code refuses a submit from a command.run hook (it would wait on the turn the hook holds): a timer's callback
+  // runs outside the hook, once the command has answered
+  $.clock.after(1, () => void sendIntoTurn($, text, turn))
+}
+
+function sendIntoTurn($: EngineInterface, text: string, turn: string) {
+  if (rt.mainTurn !== turn || rt.kept.userNote !== text) return // the turn ended, or a newer note: the next message carries it
   noteInFlight = text
-  // not awaited: a submit into the turn may wait for that turn, and this runs inside the command's hook
   void $.prompt.submit({ text, wait: false }).then(
     async result => {
       if (noteInFlight === text) noteInFlight = null
@@ -402,16 +428,6 @@ export function holdHooks(on: On) {
   })
 
   on('tool.call', { tool: TOOL.state }, async ($, e) => ({ result: json(await stateNow($)) }))
-
-  // its own cold-cache question: closed unanswered when its time is up, or a newer hold makes it moot
-  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
-    const open = asking
-    if (!open || e.questions[0]?.question !== open.text) return next(e)
-    const closed = new Promise<{ deny: string }>(resolve => {
-      open.close = why => resolve({ deny: why })
-    })
-    return Promise.race([next(e), closed])
-  })
 
   // the user's own message: Claude's holds in a row count from it, and a notice that couldn't be sent goes with it
   on('prompt.submit', async ($, e, next) => {

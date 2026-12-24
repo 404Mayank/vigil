@@ -46,6 +46,7 @@ async function setup($: Engine, on: On, world: World = {}) {
   on('ui.log', (_, e) => (seen.logs.push(e.text), { value: undefined }) as never)
   on('session.state', (_, e) => ({ status: e.status }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('classic.Stop', () => ({}))
   on('command.register', (_, e) => ({ value: { command: e.name } }) as never)
   on('tool.register', (_, e) => ({ value: { tool: `mcp__vigil__${e.name}` } }) as never)
@@ -84,6 +85,13 @@ const keep = async ($: Engine, args: Record<string, unknown>) => {
 const awake = async ($: Engine) => JSON.parse((await $.tool.call({ tool: TOOL.state } as never)).result as string)
 const typed = ($: Engine, text = 'go on') => $.prompt.submit({ text, origin: { kind: 'composer' } } as never)
 const notices = (seen: { sent: { text: string }[] }) => seen.sent.filter(s => s.text.startsWith('Vigil:')).map(s => s.text)
+
+const vigil = ($: Engine, args: string) =>
+  $.command.run({ command: 'vigil', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as never)
+
+/** A model turn of the main conversation starting, and ending; a session busy without one is a command running. */
+const turnStarts = ($: Engine) => $.turn.start({ text: 'go on', turnId: 'turn1' })
+const turnEnds = ($: Engine) => $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 'turn1', reason: 'answer' })
 
 /** A turn that calls keep_awake, then ends idle. */
 async function holdFor($: Engine, args: Record<string, unknown>) {
@@ -213,7 +221,22 @@ test("behind Claude's question it holds until the question's auto-continue", asy
   expect([notices(seen), seen.live]).toEqual([[], 0])
 })
 
-test('a new hold while the question is open closes it, and no stale notice is sent', async ($: Engine, on: On) => {
+test('a question left unanswered lets go after 5 minutes; a later Tell Claude still tells it, once', async ($: Engine, on: On) => {
+  const { clock, seen } = await setup($, on, { cache: 'cold' })
+  await holdFor($, { minutes: 30 })
+  await clock.advance(31 * M)
+  expect([seen.asked.length, seen.live]).toEqual([1, 1])
+  await clock.advance(5 * M)
+  expect([notices(seen), seen.live]).toEqual([[], 0])
+  expect(seen.logs.at(-1)).toContain("you didn't answer in time")
+  seen.pending?.resolve('Tell Claude')
+  await clock.advance(1)
+  expect(notices(seen)).toHaveLength(1)
+  await typed($)
+  expect(seen.sent.at(-1)!.context ?? []).toEqual([])
+})
+
+test('a new hold while the question is open: a later answer sends no stale notice', async ($: Engine, on: On) => {
   const { clock, seen } = await setup($, on, { cache: 'cold' })
   await holdFor($, { minutes: 30 })
   await clock.advance(31 * M)
@@ -222,6 +245,15 @@ test('a new hold while the question is open closes it, and no stale notice is se
   seen.pending?.resolve('Tell Claude')
   await clock.advance(1)
   expect([notices(seen), seen.live]).toEqual([[], 1])
+})
+
+test("a hold that ends under the user's own hold says the laptop stays awake", async ($: Engine, on: On) => {
+  const { clock, seen } = await setup($, on)
+  await vigil($, 'hold')
+  await holdFor($, { minutes: 30 })
+  await clock.advance(31 * M)
+  expect(notices(seen)[0]).toContain("stays awake anyway under the user's own /vigil hold")
+  expect(seen.live).toBe(1)
 })
 
 test('after /clear the notice wakes no one; it waits for the next message', async ($: Engine, on: On) => {
@@ -259,9 +291,6 @@ test('/vigil hold is open-ended until /vigil release', async ($: Engine, on: On)
   expect(seen.live).toBe(0)
 })
 
-const vigil = ($: Engine, args: string) =>
-  $.command.run({ command: 'vigil', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as never)
-
 test('/vigil hold while Claude is idle starts no turn: the note goes with the next message, once', async ($: Engine, on: On) => {
   const { seen } = await setup($, on, { cache: 'cold' })
   await vigil($, 'hold demo')
@@ -285,18 +314,41 @@ test('hold then release before the next message: Claude hears only where it ende
 test('/vigil hold while Claude works goes into that turn, and not again with the next message', async ($: Engine, on: On) => {
   const { clock, seen } = await setup($, on)
   await $.session.state({ status: 'busy' })
+  await turnStarts($)
   await vigil($, 'hold')
+  expect(notices(seen)).toEqual([]) // not from the command's own hook: Claude Code refuses that
   await clock.advance(1)
   expect(seen.sent.filter(s => s.text.startsWith('Vigil: the user ran')).map(s => s.wait)).toEqual([false])
+  await turnEnds($)
   await $.session.state({ status: 'idle' })
   await typed($)
   expect(seen.sent.at(-1)!.context ?? []).toEqual([])
 })
 
-test('/vigil hold while Claude works on a cold cache waits for the next message', async ($: Engine, on: On) => {
-  const { seen } = await setup($, on, { cache: 'cold' })
-  await $.session.state({ status: 'busy' })
+test('/vigil hold while only the command itself keeps the session busy starts no turn', async ($: Engine, on: On) => {
+  const { clock, seen } = await setup($, on)
+  await $.session.state({ status: 'busy' }) // as Claude Code reports while an idle /vigil command runs
   await vigil($, 'hold')
+  await clock.advance(M)
+  expect(notices(seen)).toEqual([])
+  await $.session.state({ status: 'idle' })
+  await typed($)
+  expect(seen.sent.at(-1)!.context?.[0]).toContain('/vigil hold')
+})
+
+test('/vigil status run while idle reports nothing held, though the command makes the session busy', async ($: Engine, on: On) => {
+  await setup($, on)
+  await $.session.state({ status: 'busy' })
+  const { text } = await vigil($, 'status')
+  expect(text?.split('\n')[0]).toBe('○ this session holds nothing')
+})
+
+test('/vigil hold while Claude works on a cold cache waits for the next message', async ($: Engine, on: On) => {
+  const { clock, seen } = await setup($, on, { cache: 'cold' })
+  await $.session.state({ status: 'busy' })
+  await turnStarts($)
+  await vigil($, 'hold')
+  await clock.advance(1)
   expect(notices(seen)).toEqual([])
   await typed($)
   expect(seen.sent.at(-1)!.context?.[0]).toContain('/vigil hold')

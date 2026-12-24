@@ -43,6 +43,7 @@ export const register: Register = on => {
     if (e.status === 'waiting' && rt.status !== 'waiting') rt.waitingSince = await $.clock.now()
     rt.status = e.status
     rt.waitingFor = e.waitingFor
+    if (rt.status === 'idle') rt.mainTurn = null // in case a turn's end went unheard
     if (rt.status === 'busy') await setAwaitsCommand($, false)
     await sync($)
     void deliver($) // a notice owed goes by what the session does now
@@ -56,8 +57,14 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // No session.state fires when the last agent ends while a prompt is still open.
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) rt.mainTurn = e.turnId
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined && rt.mainTurn === e.turnId) rt.mainTurn = null
+    // No session.state fires when the last agent ends while a prompt is still open.
     if (rt.status === 'waiting' && rt.helper && e.agentId !== undefined) await sync($, e.agentId)
     return next(e)
   })

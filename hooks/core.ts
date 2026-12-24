@@ -12,17 +12,25 @@ export const rt = {
   awaitsCommand: false,
   stopLimit: undefined as (() => void) | undefined,
   helper: undefined as Child | undefined,
+  // the main conversation's model turn under way (turn.start to turn.complete), null between turns
+  mainTurn: null as string | null,
   queue: Promise.resolve() as Promise<void>,
   kept: { claude: null, yours: null, owed: null, nextMessage: null, userNote: null, userAt: null } as Kept,
 }
 
-/** Why this session holds the laptop now, in words; empty when it doesn't. */
-export async function reasons($: EngineInterface, endedAgentId?: string) {
+/**
+ * Why this session holds the laptop now, in words; empty when it doesn't. `isReport`: for /vigil status and awake_state,
+ * where a busy session with no model turn and no agent running is the /vigil command itself, so it isn't "working".
+ */
+export async function reasons($: EngineInterface, endedAgentId?: string, isReport = false) {
   const why: string[] = []
   if (rt.kept.claude) why.push('Claude asked (keep_awake)')
   if (rt.kept.yours) why.push('you asked (/vigil hold)')
   if (rt.kept.owed) why.push("telling Claude its hold ended")
-  if (rt.status === 'busy') why.push('working')
+  if (rt.status === 'busy') {
+    if (!isReport || rt.mainTurn !== null) why.push('working')
+    else if ((await $.agent.list()).some(a => a.status === 'running')) why.push('an agent is running')
+  }
   if (rt.awaitsCommand) why.push('a background command is running')
   if (rt.status === 'waiting' && !rt.awaitsCommand) {
     const agents = await $.agent.list()

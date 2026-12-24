@@ -147,10 +147,13 @@ export function keepSummary(input: Record<string, unknown>) {
 }
 
 /** What Claude reads when its hold ends, and the dim row the user sees. */
-export function endNotice(hold: { minutes: number; reason: string | null }, endedAt: number) {
+export function endNotice(hold: { minutes: number; reason: string | null }, endedAt: number, isUserHolding = false) {
   const named = hold.reason ? ` ("${hold.reason}")` : ''
+  const next = isUserHolding
+    ? "The laptop stays awake anyway under the user's own /vigil hold, until they release it; call keep_awake again if your job must outlast that."
+    : 'The laptop sleeps on its normal idle timer unless you call keep_awake again.'
   return {
-    text: `Vigil: your ${minutesText(hold.minutes)} keep_awake hold${named} ended at ${clockText(endedAt, endedAt)}. The laptop sleeps on its normal idle timer unless you call keep_awake again. Check on the job, then extend the hold or let it end; don't start new work for this notice.`,
+    text: `Vigil: your ${minutesText(hold.minutes)} keep_awake hold${named} ended at ${clockText(endedAt, endedAt)}. ${next} Check on the job, then extend the hold or let it end; don't start new work for this notice.`,
     row: `let go after ${minutesText(hold.minutes)}${hold.reason ? ` · ${hold.reason}` : ''}`,
   }
 }
