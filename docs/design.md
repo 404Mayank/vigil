@@ -64,7 +64,7 @@ A notice not sent is logged as a dim row and added as `context` to the user's ne
 | Cache protection is a toggle that works like cachebeat's cold guard | User decided 2026-12-24 |
 | How long cachebeat keeps a session warm is the user's cachebeat setting; vigil holds no number of its own for it | User decided 2026-12-24 |
 | One hold is 5 minutes to 4 hours; Claude extends from the notice | The plan's suggestion (an open question there), 2026-12-24 |
-| Claude's holds in a row stop 12 hours after the user's last message; subagents can't hold | Added in review 2026-12-24, so a file or page telling Claude to keep extending can't hold the laptop up indefinitely. Not asked for by the user: change `CHAIN_LIMIT_MS` if it gets in the way |
+| No Claude hold can run past 12 hours after the user's last message, so extensions in a row stop there; subagents can't hold | Added in review 2026-12-24, so a file or page telling Claude to keep extending can't hold the laptop up indefinitely. Not asked for by the user: change `CHAIN_LIMIT_MS` if it gets in the way |
 | Low battery is reported, not refused | The plan left it open (refuse below 20 % or warn); warning is the smaller change |
 | `/vigil off` turns Claude's holds off too, but their timer and notice go on | Off already makes every helper let go |
 | NOT `untilPid`, a sleep-only (`screen: locked`) mode, or per-session hold records | Cut in review 2026-12-24: background commands already release on their own; sleep-only is untested here; `pgrep` counts other sessions |
