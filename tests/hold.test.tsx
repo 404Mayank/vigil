@@ -154,7 +154,7 @@ test('a cold cache with protection on asks first; unanswered or no, the line wai
   await holdFor($, { minutes: 30, reason: 'build' })
   await clock.advance(31 * M)
   expect(seen.asked).toHaveLength(1)
-  expect(seen.asked[0]).toContain('Tell Claude?')
+  expect(seen.asked[0]).toContain('Tell Claude now?')
   expect([notices(seen), seen.live]).toEqual([[], 0])
   expect(seen.logs).toEqual(['let go after 30m · build · not sent on a cold cache: Claude hears it with your next message'])
   await typed($)
