@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# vigil hold | on | off | doctor. Works from a terminal as well as through /vigil.
+# vigil hold | on | off | protect [on|off] | doctor | facts. Works from a terminal as well as through /vigil.
+# `hold` is what the mod runs: it holds until its standard input closes (Ctrl-D from a terminal).
 root="$(dirname "$(dirname "$(readlink -f "$0")")")"
 hold="$root/build/vigil-hold"
 dir="${XDG_STATE_HOME:-$HOME/.local/state}/vigil"
 off="$dir/off"
+# cache protection is on unless this exists: see protect below
+unprotected="$dir/no-cache-protection"
 
 mkdir -p "$dir" || exit 1
 
@@ -26,10 +29,39 @@ doctor() {
     return "${failed:-0}"
 }
 
+# What the mod reads for awake_state and /vigil status: key=value lines, a key may repeat.
+facts() {
+    echo "switch=$([[ -e $off ]] && echo off || echo on)"
+    echo "protect=$([[ -e $unprotected ]] && echo off || echo on)"
+    echo "helpers=$(pgrep -u "$UID" -xc vigil-hold)"
+    local supply
+    for supply in /sys/class/power_supply/*; do
+        case $(cat "$supply/type" 2>/dev/null) in
+            Battery) echo "battery=$(cat "$supply/capacity" 2>/dev/null) $(cat "$supply/status" 2>/dev/null)" ;;
+            Mains) echo "ac=$(cat "$supply/online" 2>/dev/null)" ;;
+        esac
+    done
+    # the idle daemon's own timeouts, as configured, so nothing here repeats numbers that change
+    local idle=${XDG_CONFIG_HOME:-$HOME/.config}/swayidle/config
+    [[ -r $idle ]] && sed -n 's/^[[:space:]]*\(timeout[[:space:]].*\)$/idle=\1/p' "$idle"
+    doctor | sed 's/^/check=/'
+}
+
+protect() {
+    case $1 in
+        on) rm -f "$unprotected" && echo "Cache protection on: before telling an idle Claude its hold ended on a cold prompt cache, vigil asks you." ;;
+        off) touch "$unprotected" && echo "Cache protection off: vigil tells an idle Claude its hold ended whether the prompt cache is warm or cold." ;;
+        '') if [[ -e $unprotected ]]; then echo off; else echo on; fi ;;
+        *) echo "Usage: vigil protect [on|off]"; return 2 ;;
+    esac
+}
+
 case $1 in
     hold) build && exec "$hold" "$dir" ;;
     on) rm -f "$off" && echo "On: the laptop stays awake while any Claude session is working." ;;
     off) touch "$off" && echo "Off in every session: the laptop sleeps on its normal timer until /vigil on." ;;
+    protect) protect "$2" ;;
     doctor) doctor ;;
-    *) echo "Usage: vigil on | off | doctor"; exit 2 ;;
+    facts) facts ;;
+    *) echo "Usage: vigil on | off | protect [on|off] | doctor"; exit 2 ;;
 esac

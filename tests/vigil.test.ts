@@ -44,6 +44,7 @@ test('holds while busy, releases when idle', async ($, on) => {
 })
 
 test('a prompt waiting on the person releases', async ($, on) => {
+  mock.clock(on)
   const seen = engine(on)
   await $.session.state({ status: 'busy' })
   await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
@@ -53,6 +54,7 @@ test('a prompt waiting on the person releases', async ($, on) => {
 })
 
 test('while waiting, holds until the last agent ends', async ($, on) => {
+  mock.clock(on)
   const seen = engine(on)
   await $.session.state({ status: 'busy' })
   seen.agents = [{ id: 'a', status: 'running' }, { id: 'b', status: 'running' }]
