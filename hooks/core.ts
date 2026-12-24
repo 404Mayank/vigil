@@ -13,7 +13,7 @@ export const rt = {
   stopLimit: undefined as (() => void) | undefined,
   helper: undefined as Child | undefined,
   queue: Promise.resolve() as Promise<void>,
-  kept: { claude: null, yours: null, owed: null, nextMessage: null, userAt: null } as Kept,
+  kept: { claude: null, yours: null, owed: null, nextMessage: null, userNote: null, userAt: null } as Kept,
 }
 
 /** Why this session holds the laptop now, in words; empty when it doesn't. */

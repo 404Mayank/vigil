@@ -259,6 +259,58 @@ test('/vigil hold is open-ended until /vigil release', async ($: Engine, on: On)
   expect(seen.live).toBe(0)
 })
 
+const vigil = ($: Engine, args: string) =>
+  $.command.run({ command: 'vigil', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as never)
+
+test('/vigil hold while Claude is idle starts no turn: the note goes with the next message, once', async ($: Engine, on: On) => {
+  const { seen } = await setup($, on, { cache: 'cold' })
+  await vigil($, 'hold demo')
+  expect(notices(seen)).toEqual([])
+  await typed($)
+  expect(seen.sent.at(-1)!.context).toEqual(['Vigil: the user ran /vigil hold ("demo"). This session keeps the laptop awake until they run /vigil release or the session ends, so you don\'t need keep_awake while it lasts.'])
+  await typed($)
+  expect(seen.sent.at(-1)!.context ?? []).toEqual([])
+})
+
+test('hold then release before the next message: Claude hears only where it ended up', async ($: Engine, on: On) => {
+  const { seen } = await setup($, on)
+  await vigil($, 'hold')
+  await vigil($, 'release')
+  await typed($)
+  const context = seen.sent.at(-1)!.context ?? []
+  expect(context).toHaveLength(1)
+  expect(context[0]).toContain('/vigil release')
+})
+
+test('/vigil hold while Claude works goes into that turn, and not again with the next message', async ($: Engine, on: On) => {
+  const { clock, seen } = await setup($, on)
+  await $.session.state({ status: 'busy' })
+  await vigil($, 'hold')
+  await clock.advance(1)
+  expect(seen.sent.filter(s => s.text.startsWith('Vigil: the user ran')).map(s => s.wait)).toEqual([false])
+  await $.session.state({ status: 'idle' })
+  await typed($)
+  expect(seen.sent.at(-1)!.context ?? []).toEqual([])
+})
+
+test('/vigil hold while Claude works on a cold cache waits for the next message', async ($: Engine, on: On) => {
+  const { seen } = await setup($, on, { cache: 'cold' })
+  await $.session.state({ status: 'busy' })
+  await vigil($, 'hold')
+  expect(notices(seen)).toEqual([])
+  await typed($)
+  expect(seen.sent.at(-1)!.context?.[0]).toContain('/vigil hold')
+})
+
+test("/vigil release tells Claude its own hold ended with it", async ($: Engine, on: On) => {
+  const { seen } = await setup($, on)
+  await holdFor($, { minutes: 60, reason: 'build' })
+  await vigil($, 'release')
+  await typed($)
+  expect(seen.sent.at(-1)!.context?.[0]).toContain('It also ended your keep_awake hold ("build")')
+  expect(seen.live).toBe(0)
+})
+
 test('awake_state says why, who else holds, and the power', async ($: Engine, on: On) => {
   const { seen } = await setup($, on)
   await holdFor($, { minutes: 90, reason: 'demo server' })

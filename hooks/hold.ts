@@ -288,21 +288,63 @@ export async function statusText($: EngineInterface) {
 
 // ---- the user's own hold ----
 
+/** A note for Claude that is on its way into the running turn: the user's next message doesn't carry it as well. */
+let noteInFlight: string | null = null
+
+/**
+ * Tells Claude what /vigil hold or release just did. The latest note replaces any earlier one not yet read, so Claude
+ * hears where things stand, not each step. While Claude works, on a warm cache, it goes into that turn. Otherwise it
+ * waits for the user's next message: a plugin's prompt would start a turn of its own, which on a cold cache would cache
+ * the whole conversation again unasked (cachebeat's cold guard asks only about messages the user types).
+ */
+async function tellClaude($: EngineInterface, text: string) {
+  rt.kept.userNote = text
+  await keep($)
+  if (rt.status !== 'busy' || (await warmthLeft($)) < WARM_ENOUGH) return
+  noteInFlight = text
+  // not awaited: a submit into the turn may wait for that turn, and this runs inside the command's hook
+  void $.prompt.submit({ text, wait: false }).then(
+    async result => {
+      if (noteInFlight === text) noteInFlight = null
+      if (result.drop === undefined && rt.kept.userNote === text) {
+        rt.kept.userNote = null
+        await keep($)
+      }
+    },
+    () => {
+      if (noteInFlight === text) noteInFlight = null
+    },
+  )
+}
+
+const quoted = (reason: string | null) => (reason ? ` ("${reason}")` : '')
+
 export async function holdYours($: EngineInterface, reason: string | null) {
   rt.kept.yours = { since: await $.clock.now(), reason }
   await keep($)
   await sync($)
-  return 'Holding the laptop awake in this session until /vigil release, or until the session ends.'
+  await tellClaude($, `Vigil: the user ran /vigil hold${quoted(reason)}. This session keeps the laptop awake until they run /vigil release or the session ends, so you don't need keep_awake while it lasts.`)
+  return 'Holding the laptop awake in this session until /vigil release, or until the session ends. Claude is told.'
 }
 
-/** /vigil release: the user's hold and Claude's, with no notice: the user decided. */
+/** /vigil release: the user's hold and Claude's, with no end-of-hold notice: the user decided. Claude is told what ended. */
 export async function releaseAll($: EngineInterface) {
-  const had = Boolean(rt.kept.yours || rt.kept.claude || rt.kept.owed)
+  const now = await $.clock.now()
+  const { yours, claude, owed, nextMessage } = rt.kept
   rt.kept.yours = null
   clearClaude()
   await keep($)
   await sync($)
-  return had ? 'Released: this session holds the laptop only while Claude works.' : 'Nothing was held on purpose here: this session holds the laptop only while Claude works.'
+  const ended = [
+    claude ? `It also ended your keep_awake hold${quoted(claude.reason)}, which ran until ${clockText(claude.until, now)}: you won't be told when it would have ended.` : '',
+    !claude && (owed || nextMessage) ? 'Your keep_awake hold had already run out; its end notice is dropped.' : '',
+    yours || claude || owed ? '' : 'Nothing was held on purpose.',
+  ].filter(Boolean).join(' ')
+  const note = ['Vigil: the user ran /vigil release. This session now keeps the laptop awake only while you work.', ended, "Don't set a new keep_awake hold unless the user asks."]
+  await tellClaude($, note.filter(Boolean).join(' '))
+  return yours || claude || owed
+    ? `Released: this session holds the laptop only while Claude works.${claude ? " Claude's own hold ended too." : ''} Claude is told.`
+    : 'Nothing was held on purpose here: this session holds the laptop only while Claude works. Claude is told.'
 }
 
 // ---- hooks ----
@@ -311,7 +353,7 @@ export async function releaseAll($: EngineInterface) {
 export async function restore($: EngineInterface) {
   try {
     const { value } = await $.state.get(KEPT)
-    if (value) rt.kept = value
+    if (value) rt.kept = { ...rt.kept, ...value }
   } catch {
     // nothing kept: a new session
   }
@@ -377,13 +419,18 @@ export function holdHooks(on: On) {
     const isUser = !origin || origin.kind === 'composer' || origin.kind === 'bridge'
     if (!isUser || e.command) return next(e)
     rt.kept.userAt = await $.clock.now()
-    const line = rt.kept.nextMessage
-    if (!line) {
+    const { nextMessage, userNote } = rt.kept
+    const lines = [nextMessage, userNote === noteInFlight ? null : userNote].filter((l): l is string => Boolean(l))
+    if (!lines.length) {
       await keep($)
       return next(e)
     }
-    const result = await next({ ...e, context: [...(e.context ?? []), line] })
-    if (result.drop === undefined && rt.kept.nextMessage === line) rt.kept.nextMessage = null
+    // a message cachebeat's cold guard (or anything else) drops takes nothing: the lines wait for the next one
+    const result = await next({ ...e, context: [...(e.context ?? []), ...lines] })
+    if (result.drop === undefined) {
+      if (rt.kept.nextMessage === nextMessage) rt.kept.nextMessage = null
+      if (userNote && lines.includes(userNote) && rt.kept.userNote === userNote) rt.kept.userNote = null
+    }
     await keep($)
     return result
   })

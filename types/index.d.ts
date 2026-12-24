@@ -16,6 +16,7 @@ export type Kept = {
   yours: { since: number; reason: string | null } | null // the user's own open-ended hold (/vigil hold)
   owed: Owed | null
   nextMessage: string | null // a notice not sent: it goes with the user's next message instead
+  userNote: string | null // what /vigil hold or release last did, for Claude: into a running turn, else with the user's next message
   userAt: number | null // the user's last message: Claude's holds in a row are counted from it
 }
 

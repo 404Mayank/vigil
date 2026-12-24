@@ -35,8 +35,8 @@ It works on its own. To control it:
 |:---|:---|
 | `/vigil off` | Turns it off in every session, right away, until you turn it back on |
 | `/vigil on` | Turns it back on in every session |
-| `/vigil hold [reason]` | Keeps the laptop awake in this session until `/vigil release` or the session ends |
-| `/vigil release` | Lets go of your hold and of Claude's, in this session |
+| `/vigil hold [reason]` | Keeps the laptop awake in this session until `/vigil release` or the session ends, and tells Claude |
+| `/vigil release` | Lets go of your hold and of Claude's, in this session, and tells Claude what ended |
 | `/vigil status` | Says whether this session holds the laptop and why, Claude's hold, other sessions and the battery |
 | `/vigil protect on\|off` | Whether vigil asks you before an end-of-hold notice wakes Claude on a cold prompt cache (on by default) |
 | `/vigil doctor` | Checks the setup and shows how many sessions are working |
@@ -51,6 +51,8 @@ Claude can keep the laptop awake past its turn itself, with two tools it loads w
 - `awake_state` says whether the laptop is held and why, the battery and charger, and what the idle daemon does next.
 
 Each shows as one dim line in the transcript, such as `vigil · awake for 2h · training run`. When a hold runs out, vigil keeps the laptop up until Claude has been told: straight away while the prompt cache is warm; on a cold cache it asks you first (unless `/vigil protect off`); behind an open question or permission prompt it waits for the question's auto-continue, or while the cache stays warm. A notice that can't be sent goes with your next message instead.
+
+When you run `/vigil hold` or `/vigil release`, Claude is told too. While Claude is working the note goes into that turn; otherwise it goes with your next message, so it never starts a turn by itself (and with cachebeat, the cold guard asks about that message as usual). If you hold and release before your next message, Claude hears only where things ended up.
 
 ## Good to know
 

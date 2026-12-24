@@ -33,6 +33,8 @@ When Claude's hold runs out it becomes a notice owed, still held, and `deliver()
 | idle, cache cold, protection on | `$.ui.ask` "Tell Claude" / "Don't", closed after 5 minutes by its own `AskUserQuestion` hook (as cachebeat's cold guard). "Tell Claude" submits with `consent` |
 | another conversation (`/clear`) | Wakes no one |
 
+**The user's own hold:** `/vigil hold` and `/vigil release` tell Claude what they did, since a command answered `isTextDisplayOnly` reaches the model with nothing. The note is kept in `rt.kept.userNote`, the latest replacing an earlier one not yet read. While the session is busy on a warm cache it goes into the turn (`$.prompt.submit({ wait: false })`, not awaited inside the command's hook); otherwise it is added as `context` to the user's next typed message, never a turn of its own, because a plugin's prompt passes cachebeat's cold guard unasked (it asks only for `composer` and `bridge`). A release that ends Claude's keep_awake hold, or drops its owed notice, says so in the note. The command's own `context` answer was not used: what it does on an idle session and mid-turn isn't documented closely enough to rule out a turn of its own or a second copy.
+
 A notice not sent is logged as a dim row and added as `context` to the user's next typed message. A new `keep_awake` or `off` clears an owed notice and closes its question, so no stale notice arrives.
 
 **The prompt cache:** Claude Code's `promptCache` doesn't see cachebeat's beats (they are forks), so `warmthLeft()` takes the later of its `expiresAt` and cachebeat's own last read, read from cachebeat's session state `{ plugin: 'cachebeat', key: 'saved' }` ("Any plugin reads any value; its owner alone writes it"). Conservative: an unknown lifetime is 5 minutes, and after `/model` cachebeat's warmth on the old model doesn't count.
@@ -53,6 +55,7 @@ A notice not sent is logged as a dim row and added as `context` to the user's ne
 | A command left running after the turn holds, but a dev server "or something unimportant" doesn't | User asked for this 2026-12-22: "sometimes Claude does like tests using commands and then waits for them to finish" |
 | Endless commands are recognised by name, NOT by an open port | A test may open a port and a watcher may not. A name that is missed costs at most the time limit, while a wrong match would let the laptop sleep mid-test, so the patterns stay narrow |
 | One helper per working session, NOT a shared daemon | niri already counts inhibitors, so nothing has to be coordinated |
+| `/vigil hold` and `/vigil release` tell Claude: into its turn while it works, else with the user's next message, never a turn of its own | User asked 2026-12-24: "When I do vigil, hold and release, I think we should also notify Claude" |
 | Claude's tools are a mod tool inside vigil, NOT an MCP server, a skill or Bash | User agreed 2026-12-24: two deferred tools, `keep_awake` and `awake_state`, each a one-line dim row like cachebeat's |
 | Every Claude hold has a timer in minutes; open-ended holds are the user's (`/vigil hold`) | User decided 2026-12-24 |
 | When a hold runs out, vigil keeps the laptop up until the notice reaches Claude | User decided 2026-12-24 |
