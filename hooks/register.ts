@@ -1,100 +1,67 @@
-import type { Child, EngineInterface, Register, SessionState } from 'claude-code'
+import type { Register } from 'claude-code'
 
+import { rt, setAwaitsCommand, sync } from './core'
 import { isEndless } from './endless'
-
-const COMMAND_LIMIT_MS = 2 * 60 * 60 * 1000
-
-let status: SessionState['status'] = 'idle'
-// The last turn ended with a command still running, whose end wakes Claude again.
-let awaitsCommand = false
-let stopLimit: (() => void) | undefined
-let helper: Child | undefined
-let queue: Promise<void> = Promise.resolve()
-
-// `endedAgentId`: an agent whose turn is ending may still be listed as running.
-async function shouldHold($: EngineInterface, endedAgentId?: string) {
-  if (status === 'busy' || awaitsCommand) return true
-  if (status === 'idle') return false
-  const agents = await $.agent.list()
-  return agents.some(a => a.status === 'running' && a.id !== endedAgentId)
-}
-
-async function hold($: EngineInterface) {
-  try {
-    const { token } = await $.process.open({ argv: [`${$.plugin.root}/scripts/vigil`, 'hold'] })
-    const piece = await $.process.read({ token })
-    if ('stream' in piece && piece.stream === 'stdout') {
-      helper = token
-      return
-    }
-    $.ui.toast(`Not keeping the laptop awake: ${'text' in piece ? piece.text.trim() : 'vigil-hold exited'}`)
-  } catch (error) {
-    $.ui.toast(`Not keeping the laptop awake: ${error instanceof Error ? error.message : error}`)
-  }
-}
-
-async function release($: EngineInterface) {
-  const token = helper
-  helper = undefined
-  if (token) await $.process.close({ token })
-}
-
-// One at a time, so a quick busy/idle flip can't leave a helper behind.
-function sync($: EngineInterface, endedAgentId?: string) {
-  const step = async () => {
-    const wanted = await shouldHold($, endedAgentId)
-    if (wanted && !helper) await hold($)
-    if (!wanted && helper) await release($)
-  }
-  queue = queue.then(step, step)
-  return queue
-}
-
-function setAwaitsCommand($: EngineInterface, value: boolean) {
-  awaitsCommand = value
-  stopLimit?.()
-  stopLimit = undefined
-  if (!value) return
-  const timer = $.clock.after(COMMAND_LIMIT_MS, () => {
-    setAwaitsCommand($, false)
-    void sync($)
-  })
-  stopLimit = () => timer.cancel()
-}
+import { deliver, holdHooks, holdYours, releaseAll, restore, statusText } from './hold'
+import { renderHooks } from './render'
+import { AWAKE_STATE, cleanReason, KEEP_AWAKE } from './tools'
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'vigil',
-      description: 'Keep the laptop awake while Claude works: on|off (all sessions), doctor',
-      argumentHint: '[on|off|doctor]',
+      description: 'Keep the laptop awake while Claude works: on|off (all sessions), hold|release (this session), status, protect on|off, doctor',
+      argumentHint: '[on|off|hold|release|status|protect on|off|doctor]',
       immediate: true,
     })
-    return next(e)
+    await $.tool.register(KEEP_AWAKE)
+    await $.tool.register(AWAKE_STATE)
+    // a reload ends the last copy's helper and starts this one idle: hold again if a turn is running
+    const state = (await $.session.info()).state
+    if (state) {
+      rt.status = state.status
+      rt.waitingFor = state.waitingFor
+    }
+    await restore($)
+    await sync($)
+    const result = await next(e)
+    void deliver($) // a notice the last copy owed
+    return result
   })
 
   on('command.run', { command: 'vigil' }, async ($, e) => {
-    const { stdout, stderr } = await $.process.run([`${$.plugin.root}/scripts/vigil`, e.args.trim() || 'doctor'])
-    return { text: (stdout + stderr).trim(), isTextDisplayOnly: true }
+    const [word = 'doctor', ...rest] = e.args.trim().split(/\s+/).filter(Boolean)
+    const say = (text: string) => ({ text, isTextDisplayOnly: true as const })
+    if (word === 'hold') return say(await holdYours($, cleanReason(rest.join(' '))))
+    if (word === 'release') return say(await releaseAll($))
+    if (word === 'status') return say(await statusText($))
+    const { stdout, stderr } = await $.process.run([`${$.plugin.root}/scripts/vigil`, word, ...rest])
+    return say((stdout + stderr).trim())
   })
 
   on('session.state', async ($, e, next) => {
-    status = e.status
-    if (status === 'busy') setAwaitsCommand($, false)
+    if (e.status === 'waiting' && rt.status !== 'waiting') rt.waitingSince = await $.clock.now()
+    rt.status = e.status
+    rt.waitingFor = e.waitingFor
+    if (rt.status === 'busy') await setAwaitsCommand($, false)
     await sync($)
+    void deliver($) // a notice owed goes by what the session does now
     return next(e)
   })
 
   // Fires as a turn ends, before session.state goes idle.
-  on('classic.Stop', ($, e, next) => {
+  on('classic.Stop', async ($, e, next) => {
     const tasks = e.background_tasks ?? []
-    setAwaitsCommand($, tasks.some(t => ['shell', 'monitor', 'workflow'].includes(t.type) && !isEndless(t.command ?? '')))
+    await setAwaitsCommand($, tasks.some(t => ['shell', 'monitor', 'workflow'].includes(t.type) && !isEndless(t.command ?? '')))
     return next(e)
   })
 
   // No session.state fires when the last agent ends while a prompt is still open.
   on('turn.complete', async ($, e, next) => {
-    if (status === 'waiting' && helper && e.agentId !== undefined) await sync($, e.agentId)
+    if (rt.status === 'waiting' && rt.helper && e.agentId !== undefined) await sync($, e.agentId)
     return next(e)
   })
+
+  holdHooks(on)
+  renderHooks(on)
 }

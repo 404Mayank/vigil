@@ -8,6 +8,7 @@
 - After the turn, the normal sleep timeout starts over: "we reset it rather than just sleeping immediately".
 - "as minimal as possible because I have multiple Claude Code sessions running at the same time and very performant".
 - A switch that "toggles it for every session out there, not just mine", with a line of feedback in the chat, and a doctor.
+- Claude keeps the laptop awake past its own turn when a job needs it (2026-12-24, from a plan the user and Claude worked out, "Vigil: letting Claude keep the laptop awake"). The user asked to "think through it once more, get a review pass from Opus and then implement it".
 
 ## How it works
 
@@ -20,7 +21,25 @@
 
 If Claude dies, the helper's stdin closes and it exits. If the helper dies, niri drops its inhibitor.
 
-**Switch:** the file `off` in `${XDG_STATE_HOME:-~/.local/state}/vigil/`, owned by `scripts/vigil`. Running helpers watch the folder with inotify and let go or hold again at once. It survives reboots.
+**Claude's tools** (`hooks/hold.ts`, `hooks/tools.ts`, `hooks/render.tsx`): `keep_awake` and `awake_state`, registered with `$.tool.register` at `session.start`, deferred behind ToolSearch with a `whenToUse` line, and answered in a `tool.call` hook (so no permission prompt). A Claude hold, the user's `/vigil hold` and a notice still owed are three more reasons `core.ts` holds. They live in `rt.kept`, also written to Vigil's own `$.state` so a hot reload picks them up (and re-arms the timer).
+
+When Claude's hold runs out it becomes a notice owed, still held, and `deliver()` runs at the end and on every `session.state` change while it is owed:
+
+| Session | What happens |
+|:---|:---|
+| busy | `$.prompt.submit({ wait: false })`: into the running turn |
+| waiting on a prompt | Nothing queued. Held until the question's auto-continue (`CLAUDE_AFK_TIMEOUT_MS` / `askUserQuestionTimeout`, only for `input needed`, timed from when it opened), else while the cache stays warm, read again as it would lapse. Then let go |
+| idle, cache warm (60 s or more left) or protection off | `$.prompt.submit`: a turn of its own |
+| idle, cache cold, protection on | `$.ui.ask` "Tell Claude" / "Don't", closed after 5 minutes by its own `AskUserQuestion` hook (as cachebeat's cold guard). "Tell Claude" submits with `consent` |
+| another conversation (`/clear`) | Wakes no one |
+
+A notice not sent is logged as a dim row and added as `context` to the user's next typed message. A new `keep_awake` or `off` clears an owed notice and closes its question, so no stale notice arrives.
+
+**The prompt cache:** Claude Code's `promptCache` doesn't see cachebeat's beats (they are forks), so `warmthLeft()` takes the later of its `expiresAt` and cachebeat's own last read, read from cachebeat's session state `{ plugin: 'cachebeat', key: 'saved' }` ("Any plugin reads any value; its owner alone writes it"). Conservative: an unknown lifetime is 5 minutes, and after `/model` cachebeat's warmth on the old model doesn't count.
+
+**Timers** wait in steps of at most ten minutes and check the wall clock (`atTime` in `core.ts`), so one that slept through a suspend fires on waking. The 2-hour command limit uses it too.
+
+**Switch:** the file `off` in `${XDG_STATE_HOME:-~/.local/state}/vigil/`, owned by `scripts/vigil`. Running helpers watch the folder with inotify and let go or hold again at once. It survives reboots. Cache protection is the file `no-cache-protection` beside it (`scripts/vigil protect`).
 
 ## Decisions
 
@@ -34,6 +53,18 @@ If Claude dies, the helper's stdin closes and it exits. If the helper dies, niri
 | A command left running after the turn holds, but a dev server "or something unimportant" doesn't | User asked for this 2026-12-22: "sometimes Claude does like tests using commands and then waits for them to finish" |
 | Endless commands are recognised by name, NOT by an open port | A test may open a port and a watcher may not. A name that is missed costs at most the time limit, while a wrong match would let the laptop sleep mid-test, so the patterns stay narrow |
 | One helper per working session, NOT a shared daemon | niri already counts inhibitors, so nothing has to be coordinated |
+| Claude's tools are a mod tool inside vigil, NOT an MCP server, a skill or Bash | User agreed 2026-12-24: two deferred tools, `keep_awake` and `awake_state`, each a one-line dim row like cachebeat's |
+| Every Claude hold has a timer in minutes; open-ended holds are the user's (`/vigil hold`) | User decided 2026-12-24 |
+| When a hold runs out, vigil keeps the laptop up until the notice reaches Claude | User decided 2026-12-24 |
+| An idle Claude is woken only on a warm cache, with no idle-time rule | User decided 2026-12-24 |
+| Behind an open prompt, held until that question's own auto-continue, otherwise while the cache stays warm | User decided 2026-12-24 |
+| Cache protection is a toggle that works like cachebeat's cold guard | User decided 2026-12-24 |
+| How long cachebeat keeps a session warm is the user's cachebeat setting; vigil holds no number of its own for it | User decided 2026-12-24 |
+| One hold is 5 minutes to 4 hours; Claude extends from the notice | The plan's suggestion (an open question there), 2026-12-24 |
+| Claude's holds in a row stop 12 hours after the user's last message; subagents can't hold | Added in review 2026-12-24, so a file or page telling Claude to keep extending can't hold the laptop up indefinitely. Not asked for by the user: change `CHAIN_LIMIT_MS` if it gets in the way |
+| Low battery is reported, not refused | The plan left it open (refuse below 20 % or warn); warning is the smaller change |
+| `/vigil off` turns Claude's holds off too, but their timer and notice go on | Off already makes every helper let go |
+| NOT `untilPid`, a sleep-only (`screen: locked`) mode, or per-session hold records | Cut in review 2026-12-24: background commands already release on their own; sleep-only is untested here; `pgrep` counts other sessions |
 
 ## Logo
 
@@ -59,7 +90,7 @@ From the repo root:
 
 | Check | Command |
 |:---|:---|
-| Mod logic | `claude plugin test .` |
+| Mod logic | `claude plugin test .` (tests/vigil.test.ts, tests/hold.test.tsx) |
 | Manifest and module | `claude plugin validate .` |
 | Helper against the running niri | `make live`, from a plain terminal with the caffeine button off, every Claude session idle, and no input for ~30 s |
 
@@ -72,3 +103,6 @@ From the repo root:
 - Open sessions pick up code changes after `/reload-plugins`.
 - An agent that is itself stuck on a permission prompt may still be listed as running, which would keep the hold (not tested).
 - The bar's caffeine icon shows only its own state, never vigil's.
+- A notice sent into a running turn (`wait: false`) counts as delivered once it is queued, as `$.prompt.submit` resolves then; what Claude Code does with a queued plugin prompt when that turn is cancelled isn't documented.
+- Reading cachebeat's `saved` state ties vigil to cachebeat's internals: if cachebeat renames it, vigil quietly falls back to Claude Code's own figure, which misses beats.
+- The helper ending while still wanted (it can't take the inhibitor back after `/vigil on`, or niri restarted) isn't noticed until the next state change (not handled).
